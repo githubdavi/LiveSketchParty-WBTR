@@ -1,0 +1,66 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  username     String    @unique
+  passwordHash String
+  role         Role      @default(USER)
+  messages     Message[]
+  bans         Ban[]
+}
+
+model Room {
+  id       Int       @id @default(autoincrement())
+  name     String
+  messages Message[]
+  bans     Ban[]
+}
+
+model Message {
+  id        Int         @id @default(autoincrement())
+  roomId    Int
+  userId    Int
+  type      MessageType @default(TEXT)
+  content   String
+  createdAt DateTime    @default(now())
+  room      Room        @relation(fields: [roomId], references: [id])
+  user      User        @relation(fields: [userId], references: [id])
+}
+
+model Ban {
+  roomId Int
+  userId Int
+  room   Room @relation(fields: [roomId], references: [id])
+  user   User @relation(fields: [userId], references: [id])
+
+  @@id([roomId, userId])
+}
+
+model News {
+  id        Int      @id @default(autoincrement())
+  title     String
+  content   String
+  createdAt DateTime @default(now())
+}
+
+model Word {
+  id    Int    @id @default(autoincrement())
+  value String @unique
+}
