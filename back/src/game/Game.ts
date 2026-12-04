@@ -3,8 +3,20 @@ import { randomWord } from "./words";
 
 const TURN_DURATION = 80;
 const PAUSE_DURATION = 5;
+const TURNS_PER_GAME = 6;
+const GUESS_POINTS = 50;
+const DRAWER_POINTS = 10;
 
 type Status = "waiting" | "drawing" | "pause";
+
+export type GuessResult = {
+  ok: boolean;
+  reason: string;
+};
+
+function cleanText(text: string): string {
+  return text.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
 
 export type Player = {
   id: number;
@@ -27,6 +39,8 @@ export class Game {
   word: string = "";
   endsAt: number = 0;
   strokes: Stroke[] = [];
+  foundIds: number[] = [];
+  turnsPlayed: number = 0;
   timer: NodeJS.Timeout | null = null;
 
   constructor(roomId: number, io: Server) {
@@ -65,7 +79,11 @@ export class Game {
       return;
     }
 
-    if (id === this.drawerId && this.status === "drawing") {
+    if (this.status !== "drawing") {
+      return;
+    }
+
+    if (id === this.drawerId || this.everyoneFound()) {
       this.endTurn();
     }
   }
@@ -85,6 +103,7 @@ export class Game {
     this.drawerId = this.getNextDrawerId();
     this.word = randomWord();
     this.strokes = [];
+    this.foundIds = [];
     this.status = "drawing";
     this.endsAt = Date.now() + TURN_DURATION * 1000;
 
@@ -104,9 +123,74 @@ export class Game {
     });
   }
 
+  guess(userId: number, text: string): GuessResult {
+    const player = this.players.find((player) => player.id === userId);
+    if (!player) {
+      return { ok: false, reason: "Tu n'es pas dans ce salon" };
+    }
+    if (this.status !== "drawing") {
+      return { ok: false, reason: "Aucune manche en cours" };
+    }
+    if (userId === this.drawerId) {
+      return { ok: false, reason: "Tu es le dessinateur, tu ne peux pas deviner" };
+    }
+    if (this.foundIds.includes(userId)) {
+      return { ok: false, reason: "Tu as déjà trouvé le mot" };
+    }
+
+    if (cleanText(text) !== cleanText(this.word)) {
+      this.io.to(this.getChannel()).emit("game:guess", {
+        roomId: this.roomId,
+        username: player.username,
+        text: text,
+      });
+      return { ok: false, reason: "Ce n'est pas le bon mot" };
+    }
+
+    const secondsLeft = Math.round((this.endsAt - Date.now()) / 1000);
+    player.score = player.score + GUESS_POINTS + secondsLeft;
+
+    const drawer = this.players.find((player) => player.id === this.drawerId);
+    if (drawer) {
+      drawer.score = drawer.score + DRAWER_POINTS;
+    }
+
+    this.foundIds.push(userId);
+
+    this.io.to(this.getChannel()).emit("game:correct", {
+      roomId: this.roomId,
+      userId: userId,
+      username: player.username,
+      players: this.players,
+    });
+
+    if (this.everyoneFound()) {
+      this.endTurn();
+    }
+
+    return { ok: true, reason: "" };
+  }
+
+  containsWord(text: string): boolean {
+    if (this.status !== "drawing") {
+      return false;
+    }
+    return cleanText(text).includes(cleanText(this.word));
+  }
+
+  everyoneFound(): boolean {
+    for (const player of this.players) {
+      if (player.id !== this.drawerId && !this.foundIds.includes(player.id)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   endTurn() {
     this.clearTimer();
     this.status = "pause";
+    this.turnsPlayed = this.turnsPlayed + 1;
 
     this.io.to(this.getChannel()).emit("game:turnEnd", {
       roomId: this.roomId,
@@ -114,7 +198,25 @@ export class Game {
       players: this.players,
     });
 
+    if (this.turnsPlayed >= TURNS_PER_GAME) {
+      this.endGame();
+    }
+
     this.timer = setTimeout(() => this.startTurn(), PAUSE_DURATION * 1000);
+  }
+
+  endGame() {
+    const ranking = this.players.slice().sort((a, b) => b.score - a.score);
+
+    this.io.to(this.getChannel()).emit("game:end", {
+      roomId: this.roomId,
+      ranking: ranking,
+    });
+
+    for (const player of this.players) {
+      player.score = 0;
+    }
+    this.turnsPlayed = 0;
   }
 
   stop() {
@@ -123,6 +225,8 @@ export class Game {
     this.drawerId = null;
     this.word = "";
     this.strokes = [];
+    this.foundIds = [];
+    this.turnsPlayed = 0;
 
     this.io.to(this.getChannel()).emit("game:waiting", {
       roomId: this.roomId,
