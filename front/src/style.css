@@ -1,0 +1,62 @@
+:root {
+  --purple: #6c4bf4;
+  --purple-dark: #4b2fc9;
+  --pink: #ff5c8a;
+  --yellow: #ffc93c;
+  --green: #2ec4a6;
+  --ink: #241a4a;
+  --muted: #6b6490;
+  --card: #ffffff;
+  --background: #f4f1ff;
+  --border: #e2dcff;
+  --radius: 16px;
+  --shadow: 0 8px 24px rgba(76, 47, 201, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: "Nunito", system-ui, sans-serif;
+  color: var(--ink);
+  background-color: var(--background);
+  background-image: radial-gradient(var(--border) 1.5px, transparent 1.5px);
+  background-size: 24px 24px;
+}
+
+h1,
+h2,
+h3 {
+  font-family: "Fredoka", system-ui, sans-serif;
+  margin: 0;
+}
+
+button {
+  font-family: inherit;
+  font-size: 15px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px;
+}
+
+.button {
+  padding: 12px 22px;
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--purple);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.button:hover {
+  background: var(--purple-dark);
+}
