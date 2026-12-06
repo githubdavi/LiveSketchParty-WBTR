@@ -18,6 +18,7 @@ type WrongGuessData = { username: string; text: string };
 type CorrectData = { userId: number; username: string; players: Player[] };
 type TurnEndData = { word: string; players: Player[] };
 type EndData = { ranking: Player[] };
+type ImageMessage = { username: string; dataUrl: string };
 
 const WAITING_MESSAGE = "En attente d'au moins 2 joueurs...";
 
@@ -35,6 +36,9 @@ const guessResult = ref<GuessResult | null>(null);
 const wrongGuesses = ref<string[]>([]);
 const message = ref(WAITING_MESSAGE);
 const ranking = ref<Player[]>([]);
+const canvas = ref<InstanceType<typeof DrawingCanvas> | null>(null);
+const shareResult = ref<GuessResult | null>(null);
+const images = ref<ImageMessage[]>([]);
 
 const isDrawer = computed(() => word.value !== "");
 const isTurnRunning = computed(() => mask.value !== "");
@@ -111,6 +115,21 @@ function onWaiting() {
   message.value = WAITING_MESSAGE;
 }
 
+function onImage(data: ImageMessage) {
+  images.value.push(data);
+}
+
+function shareDrawing() {
+  if (!canvas.value) {
+    return;
+  }
+
+  const dataUrl = canvas.value.toImage();
+  socket.emit("chat:image", { roomId: roomId, dataUrl: dataUrl }, (result: GuessResult) => {
+    shareResult.value = result;
+  });
+}
+
 function sendStroke(stroke: Stroke) {
   strokes.value.push(stroke);
   socket.emit("game:draw", { roomId: roomId, stroke: stroke });
@@ -138,6 +157,7 @@ onMounted(() => {
   socket.on("game:turnEnd", onTurnEnd);
   socket.on("game:end", onEnd);
   socket.on("game:waiting", onWaiting);
+  socket.on("chat:image", onImage);
 
   socket.emit("room:join", { roomId: roomId });
 });
@@ -155,6 +175,7 @@ onUnmounted(() => {
   socket.off("game:turnEnd", onTurnEnd);
   socket.off("game:end", onEnd);
   socket.off("game:waiting", onWaiting);
+  socket.off("chat:image", onImage);
 });
 </script>
 
@@ -174,7 +195,19 @@ onUnmounted(() => {
 
     <div class="layout">
       <section class="card board">
-        <DrawingCanvas :strokes="strokes" :can-draw="isDrawer" @stroke="sendStroke" @clear="sendClear" />
+        <DrawingCanvas
+          ref="canvas"
+          :strokes="strokes"
+          :can-draw="isDrawer"
+          @stroke="sendStroke"
+          @clear="sendClear"
+        />
+        <div class="share">
+          <button class="button" :disabled="strokes.length === 0" @click="shareDrawing">
+            📤 Partager le dessin dans le chat
+          </button>
+          <span v-if="shareResult && !shareResult.ok" class="error">{{ shareResult.reason }}</span>
+        </div>
       </section>
 
       <aside class="side">
@@ -185,6 +218,14 @@ onUnmounted(() => {
           <ul class="guesses">
             <li v-for="(guess, index) in wrongGuesses" :key="index">{{ guess }}</li>
           </ul>
+        </div>
+
+        <div v-if="images.length > 0" class="card">
+          <h3>Dessins partagés</h3>
+          <div v-for="(image, index) in images" :key="index" class="image">
+            <span>{{ image.username }}</span>
+            <img :src="image.dataUrl" alt="Dessin partagé" />
+          </div>
         </div>
       </aside>
     </div>
@@ -235,6 +276,37 @@ onUnmounted(() => {
   max-height: 200px;
   overflow-y: auto;
   color: var(--muted);
+}
+
+.share {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.share button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.error {
+  color: var(--pink);
+  font-weight: 700;
+}
+
+.image {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+  color: var(--muted);
+}
+
+.image img {
+  width: 100%;
+  border: 2px solid var(--border);
+  border-radius: 8px;
 }
 
 @media (max-width: 900px) {
