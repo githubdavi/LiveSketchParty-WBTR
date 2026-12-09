@@ -1,18 +1,15 @@
 import express from "express";
-import { prisma } from "./prisma";
-import cookieParser from "cookie-parser";
-import authRoutes from "./routes/auth";
 import cors from "cors";
+import cookieParser from "cookie-parser";
+import { createServer } from "node:http";
+import { prisma } from "./prisma";
 import { config } from "./config";
+import authRoutes from "./routes/auth";
+import { initSocket } from "./socket";
 
 const port = Number(process.env.PORT ?? 3000);
 const app = express();
-app.use(cookieParser());
-
-app.get("/api/health", async (_req, res) => {
-  await prisma.$queryRaw`SELECT 1`;
-  res.json({ status: "ok", database: "connected" });
-});
+const httpServer = createServer(app);
 
 app.use(cors({
   origin: config.frontUrl,
@@ -20,13 +17,20 @@ app.use(cors({
 }));
 
 app.use(express.json());
+app.use(cookieParser());
 
+app.use("/api/auth", authRoutes);
+
+app.get("/api/health", async (_req, res) => {
+  await prisma.$queryRaw`SELECT 1`;
+  res.json({ status: "ok", database: "connected" });
+});
 
 await prisma.$connect();
 console.log("Connecté à la base de données");
 
-app.listen(port, () => {
+initSocket(httpServer);
+
+httpServer.listen(port, () => {
   console.log(`Serveur lancé sur http://localhost:${port}`);
 });
-
-app.use("/api/auth", authRoutes);
