@@ -4,6 +4,7 @@ import { parseCookie } from "cookie";
 import { config } from "../config";
 import { verifyToken } from "../auth/jwt";
 import { prisma } from "../prisma";
+import { registerRoomHandlers } from "./room.handlers";
 
 export function initSocket(httpServer: HttpServer) {
   const io = new Server(httpServer, {
@@ -57,17 +58,19 @@ export function initSocket(httpServer: HttpServer) {
     }
   });
 
-  io.on("connection", (socket) => {
+io.on("connection", (socket) => {
     const user = socket.data.user;
 
     socket.join(`user:${user.id}`);
 
     console.log(`${user.username} connecté : ${socket.id}`);
 
+    registerRoomHandlers(io, socket);
+
     socket.on("disconnect", () => {
-      console.log(`${user.username} déconnecté : ${socket.id}`);
+        console.log(`${user.username} déconnecté : ${socket.id}`);
     });
-  });
+    });
 
   return io;
 }

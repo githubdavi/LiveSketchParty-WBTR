@@ -6,6 +6,7 @@ import { prisma } from "./prisma";
 import { config } from "./config";
 import authRoutes from "./routes/auth";
 import { initSocket } from "./socket";
+import roomRoutes from "./routes/rooms";
 
 const port = Number(process.env.PORT ?? 3000);
 const app = express();
@@ -20,6 +21,7 @@ app.use(express.json());
 app.use(cookieParser());
 
 app.use("/api/auth", authRoutes);
+app.use("/api/rooms", roomRoutes);
 
 app.get("/api/health", async (_req, res) => {
   await prisma.$queryRaw`SELECT 1`;
