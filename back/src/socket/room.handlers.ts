@@ -75,11 +75,36 @@ export function registerRoomHandlers(
         return;
       }
 
-      await socket.join(`room:${roomId}`);
 
-      ack?.({ ok: true });
+    const messages = await prisma.message.findMany({
+    where: { roomId },
+    orderBy: { id: "desc" },
+    take: 50,
+    include: {
+        user: {
+        select: {
+            id: true,
+            username: true,
+            role: true,
+        },
+        },
+    },
+    });
 
-      await broadcastPlayers(io, roomId);
+    if (!socket.connected) {
+    return;
+    }
+
+    await socket.join(`room:${roomId}`);
+
+    ack?.({ ok: true });
+
+    for (const message of messages.reverse()) {
+    socket.emit("chat:message", message);
+    }
+
+    await broadcastPlayers(io, roomId);
+
     } catch (error) {
       console.error(error);
       ack?.({
@@ -113,6 +138,90 @@ export function registerRoomHandlers(
 
     await broadcastPlayers(io, roomId);
   });
+
+
+    socket.on("chat:send", async (data, ack?: Ack) => {
+    const roomId = data?.roomId;
+    const content = data?.content;
+
+    if (!Number.isInteger(roomId) || roomId <= 0) {
+        ack?.({ ok: false, reason: "Salon invalide" });
+        return;
+    }
+
+    if (
+        typeof content !== "string" ||
+        content.trim().length === 0 ||
+        content.trim().length > 500
+    ) {
+        ack?.({ ok: false, reason: "Message invalide" });
+        return;
+    }
+
+    const roomName = `room:${roomId}`;
+
+    if (!socket.rooms.has(roomName)) {
+        ack?.({
+        ok: false,
+        reason: "Tu ne fais pas partie de ce salon",
+        });
+        return;
+    }
+
+    try {
+        const ban = await prisma.ban.findFirst({
+        where: {
+            roomId,
+            userId: user.id,
+        },
+        });
+
+        if (ban) {
+        ack?.({
+            ok: false,
+            reason: "Tu es exclu de ce salon",
+        });
+        return;
+        }
+
+        if (!socket.connected || !socket.rooms.has(roomName)) {
+        ack?.({
+            ok: false,
+            reason: "Tu ne fais plus partie de ce salon",
+        });
+        return;
+        }
+
+        const message = await prisma.message.create({
+        data: {
+            roomId,
+            userId: user.id,
+            type: "TEXT",
+            content: content.trim(),
+        },
+        include: {
+            user: {
+            select: {
+                id: true,
+                username: true,
+                role: true,
+            },
+            },
+        },
+        });
+
+        io.to(roomName).emit("chat:message", message);
+
+        ack?.({ ok: true });
+    } catch (error) {
+        console.error(error);
+
+        ack?.({
+        ok: false,
+        reason: "Impossible d'envoyer le message",
+        });
+    }
+    });
 
   let disconnectedRooms: number[] = [];
 
