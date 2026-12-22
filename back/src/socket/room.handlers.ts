@@ -1,3 +1,4 @@
+
 import { Server, Socket } from "socket.io";
 import { prisma } from "../prisma";
 
@@ -38,6 +39,26 @@ export function registerRoomHandlers(
 ) {
   const user = socket.data.user as Player;
 
+  const typingTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  function stopTyping(roomId: number) {
+    const timer = typingTimers.get(roomId);
+
+    if (!timer) {
+      return;
+    }
+
+    clearTimeout(timer);
+    typingTimers.delete(roomId);
+
+    socket.to(`room:${roomId}`).emit("chat:typing", {
+      roomId,
+      userId: user.id,
+      username: user.username,
+      isTyping: false,
+    });
+  }
+
   socket.on("room:join", async (data, ack?: Ack) => {
     const roomId = data?.roomId;
 
@@ -75,38 +96,39 @@ export function registerRoomHandlers(
         return;
       }
 
+      await socket.join(`room:${roomId}`);
 
-    const messages = await prisma.message.findMany({
-    where: { roomId },
-    orderBy: { id: "desc" },
-    take: 50,
-    include: {
-        user: {
-        select: {
-            id: true,
-            username: true,
-            role: true,
+      const messages = await prisma.message.findMany({
+        where: { roomId },
+        orderBy: { id: "desc" },
+        take: 50,
+        include: {
+          user: {
+            select: {
+              id: true,
+              username: true,
+              role: true,
+            },
+          },
         },
-        },
-    },
-    });
+      });
 
-    if (!socket.connected) {
-    return;
-    }
+      if (!socket.connected || !socket.rooms.has(`room:${roomId}`)) {
+        return;
+      }
 
-    await socket.join(`room:${roomId}`);
+      for (const message of messages.reverse()) {
+        socket.emit("chat:message", message);
+      }
 
-    ack?.({ ok: true });
+      await broadcastPlayers(io, roomId);
 
-    for (const message of messages.reverse()) {
-    socket.emit("chat:message", message);
-    }
-
-    await broadcastPlayers(io, roomId);
-
+      ack?.({ ok: true });
     } catch (error) {
       console.error(error);
+
+      await socket.leave(`room:${roomId}`);
+
       ack?.({
         ok: false,
         reason: "Impossible de rejoindre le salon",
@@ -132,6 +154,8 @@ export function registerRoomHandlers(
       return;
     }
 
+    stopTyping(roomId);
+
     await socket.leave(roomName);
 
     ack?.({ ok: true });
@@ -139,89 +163,132 @@ export function registerRoomHandlers(
     await broadcastPlayers(io, roomId);
   });
 
-
-    socket.on("chat:send", async (data, ack?: Ack) => {
+  socket.on("chat:send", async (data, ack?: Ack) => {
     const roomId = data?.roomId;
     const content = data?.content;
 
     if (!Number.isInteger(roomId) || roomId <= 0) {
-        ack?.({ ok: false, reason: "Salon invalide" });
-        return;
+      ack?.({ ok: false, reason: "Salon invalide" });
+      return;
     }
 
     if (
-        typeof content !== "string" ||
-        content.trim().length === 0 ||
-        content.trim().length > 500
+      typeof content !== "string" ||
+      content.trim().length === 0 ||
+      content.trim().length > 500
     ) {
-        ack?.({ ok: false, reason: "Message invalide" });
-        return;
+      ack?.({ ok: false, reason: "Message invalide" });
+      return;
     }
 
     const roomName = `room:${roomId}`;
 
     if (!socket.rooms.has(roomName)) {
-        ack?.({
+      ack?.({
         ok: false,
         reason: "Tu ne fais pas partie de ce salon",
-        });
-        return;
+      });
+      return;
     }
 
     try {
-        const ban = await prisma.ban.findFirst({
+      const ban = await prisma.ban.findFirst({
         where: {
-            roomId,
-            userId: user.id,
+          roomId,
+          userId: user.id,
         },
-        });
+      });
 
-        if (ban) {
+      if (ban) {
         ack?.({
-            ok: false,
-            reason: "Tu es exclu de ce salon",
+          ok: false,
+          reason: "Tu es exclu de ce salon",
         });
         return;
-        }
+      }
 
-        if (!socket.connected || !socket.rooms.has(roomName)) {
+      if (!socket.connected || !socket.rooms.has(roomName)) {
         ack?.({
-            ok: false,
-            reason: "Tu ne fais plus partie de ce salon",
+          ok: false,
+          reason: "Tu ne fais plus partie de ce salon",
         });
         return;
-        }
+      }
 
-        const message = await prisma.message.create({
+      const message = await prisma.message.create({
         data: {
-            roomId,
-            userId: user.id,
-            type: "TEXT",
-            content: content.trim(),
+          roomId,
+          userId: user.id,
+          type: "TEXT",
+          content: content.trim(),
         },
         include: {
-            user: {
+          user: {
             select: {
-                id: true,
-                username: true,
-                role: true,
+              id: true,
+              username: true,
+              role: true,
             },
-            },
+          },
         },
-        });
+      });
 
-        io.to(roomName).emit("chat:message", message);
+      stopTyping(roomId);
 
-        ack?.({ ok: true });
+      io.to(roomName).emit("chat:message", message);
+
+      ack?.({ ok: true });
     } catch (error) {
-        console.error(error);
+      console.error(error);
 
-        ack?.({
+      ack?.({
         ok: false,
         reason: "Impossible d'envoyer le message",
-        });
+      });
     }
-    });
+  });
+
+  socket.on("chat:typing", (data) => {
+    const roomId = data?.roomId;
+    const isTyping = data?.isTyping;
+
+    if (
+      !Number.isInteger(roomId) ||
+      roomId <= 0 ||
+      typeof isTyping !== "boolean"
+    ) {
+      return;
+    }
+
+    const roomName = `room:${roomId}`;
+
+    if (!socket.rooms.has(roomName)) {
+      return;
+    }
+
+    if (!isTyping) {
+      stopTyping(roomId);
+      return;
+    }
+
+    const timer = typingTimers.get(roomId);
+
+    if (timer) {
+      clearTimeout(timer);
+    } else {
+      socket.to(roomName).emit("chat:typing", {
+        roomId,
+        userId: user.id,
+        username: user.username,
+        isTyping: true,
+      });
+    }
+
+    typingTimers.set(
+      roomId,
+      setTimeout(() => stopTyping(roomId), 3000)
+    );
+  });
 
   let disconnectedRooms: number[] = [];
 
@@ -229,6 +296,10 @@ export function registerRoomHandlers(
     disconnectedRooms = Array.from(socket.rooms)
       .filter((room) => room.startsWith("room:"))
       .map((room) => Number(room.split(":")[1]));
+
+    for (const roomId of typingTimers.keys()) {
+      stopTyping(roomId);
+    }
   });
 
   socket.on("disconnect", async () => {
