@@ -61,10 +61,22 @@ export function registerRoomHandlers(
 
   socket.on("room:join", async (data, ack?: Ack) => {
     const roomId = data?.roomId;
+    const lastMessageId = data?.lastMessageId;
 
     if (!Number.isInteger(roomId) || roomId <= 0) {
       ack?.({ ok: false, reason: "Salon invalide" });
       return;
+    }
+
+    if (
+    lastMessageId !== undefined &&
+    (!Number.isInteger(lastMessageId) || lastMessageId < 0)
+    ) {
+    ack?.({
+        ok: false,
+        reason: "Dernier message invalide",
+    });
+    return;
     }
 
     try {
@@ -98,32 +110,43 @@ export function registerRoomHandlers(
 
       await socket.join(`room:${roomId}`);
 
-      const messages = await prisma.message.findMany({
-        where: { roomId },
-        orderBy: { id: "desc" },
-        take: 50,
-        include: {
-          user: {
-            select: {
-              id: true,
-              username: true,
-              role: true,
-            },
-          },
+    const messages = await prisma.message.findMany({
+    where: {
+        roomId,
+        ...(lastMessageId !== undefined
+        ? { id: { gt: lastMessageId } }
+        : {}),
+    },
+    orderBy: {
+        id: lastMessageId !== undefined ? "asc" : "desc",
+    },
+    ...(lastMessageId === undefined ? { take: 50 } : {}),
+    include: {
+        user: {
+        select: {
+            id: true,
+            username: true,
+            role: true,
         },
-      });
+        },
+    },
+    });
 
-      if (!socket.connected || !socket.rooms.has(`room:${roomId}`)) {
-        return;
-      }
+    if (!socket.connected || !socket.rooms.has(`room:${roomId}`)) {
+    return;
+    }
 
-      for (const message of messages.reverse()) {
-        socket.emit("chat:message", message);
-      }
+    if (lastMessageId === undefined) {
+    messages.reverse();
+    }
 
-      await broadcastPlayers(io, roomId);
+    for (const message of messages) {
+    socket.emit("chat:message", message);
+    }
 
-      ack?.({ ok: true });
+    await broadcastPlayers(io, roomId);
+
+    ack?.({ ok: true });
     } catch (error) {
       console.error(error);
 
