@@ -5,6 +5,7 @@ import { config } from "../config";
 import { verifyToken } from "../auth/jwt";
 import { prisma } from "../prisma";
 import { registerRoomHandlers } from "./room.handlers";
+import { registerPrivateHandlers } from "./private.handlers";
 
 export function initSocket(httpServer: HttpServer) {
   const io = new Server(httpServer, {
@@ -66,11 +67,13 @@ io.on("connection", (socket) => {
     console.log(`${user.username} connecté : ${socket.id}`);
 
     registerRoomHandlers(io, socket);
+    registerPrivateHandlers(io, socket);
 
     socket.on("disconnect", () => {
         console.log(`${user.username} déconnecté : ${socket.id}`);
     });
     });
+    
 
   return io;
 }
