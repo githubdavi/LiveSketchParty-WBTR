@@ -25,3 +25,13 @@ export interface Message {
   createdAt: string;
   user: User;
 }
+
+export interface PrivateMessage {
+  roomId: number;
+  fromUserId: number;
+  fromUsername: string;
+  toUserId: number;
+  toUsername: string;
+  content: string;
+  createdAt: string;
+}
