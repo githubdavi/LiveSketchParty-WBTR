@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { socket, socketConnected } from "../services/socket";
-import type { User, Message } from "../types/index";
+import type {
+  User,
+  Message,
+  PrivateMessage,
+} from "../types/index";
+import { getMe } from "../services/api";
 
 type Ack = {
   ok: boolean;
@@ -20,8 +25,32 @@ const content = ref("");
 const error = ref("");
 const joined = ref(false);
 const sending = ref(false);
+const currentUser = ref<User | null>(null);
+const privateMessages = ref<PrivateMessage[]>([]);
+const privateRecipient = ref<User | null>(null);
+const privateContent = ref("");
+const privateSending = ref(false);
+const privateError = ref("");
+const joining = ref(false);
+const joinTimedOut = ref(false);
 
 const typingUsers = ref(new Map<number, string>());
+
+const connectionLabel = computed(() => {
+  if (!socketConnected.value) {
+    return "Connexion interrompue";
+  }
+
+  if (joining.value) {
+    return "Connexion au salon en cours...";
+  }
+
+  if (joined.value) {
+    return "Connecté au salon";
+  }
+
+  return "Non connecté au salon";
+});
 
 const typingLabel = computed(() => {
   const names = Array.from(typingUsers.value.values());
@@ -41,17 +70,21 @@ let lastMessageId: number | undefined;
 let blocked = false;
 let joinAttempt = 0;
 
+
 function joinRoom() {
-  if (
-    !socket.connected ||
-    blocked ||
-    !Number.isInteger(roomId.value) ||
-    roomId.value <= 0
-  ) {
+  if (!socket.connected || blocked || joining.value) {
     return;
   }
 
+  if (!Number.isInteger(roomId.value) || roomId.value <= 0) {
+    error.value = "Salon invalide";
+    return;
+  }
+
+  joining.value = true;
   joined.value = false;
+  joinTimedOut.value = false;
+  error.value = "";
 
   const attempt = ++joinAttempt;
 
@@ -61,8 +94,11 @@ function joinRoom() {
   }, (err: Error | null, response?: Ack) => {
     if (attempt !== joinAttempt) return;
 
+    joining.value = false;
+
     if (err || !response) {
-      error.value = "Le serveur ne répond pas";
+      joinTimedOut.value = true;
+      error.value = "Impossible de rejoindre le salon. Réessaie.";
       return;
     }
 
@@ -71,14 +107,16 @@ function joinRoom() {
       return;
     }
 
+    lastMessageId = messages.value.reduce(
+      (maxId, message) => Math.max(maxId, message.id),
+      lastMessageId ?? 0
+    );
+
     joined.value = true;
     error.value = "";
-
-    if (lastMessageId === undefined) {
-      lastMessageId = 0;
-    }
   });
 }
+
 
 function leaveRoom(id: number) {
   stopTyping(id);
@@ -91,6 +129,9 @@ function leaveRoom(id: number) {
 
   joinAttempt++;
   joined.value = false;
+
+  joining.value = false;
+  joinTimedOut.value = false;
 }
 
 function handlePlayers(data: {
@@ -120,15 +161,25 @@ function handleMessage(message: Message) {
   messages.value.push(message);
   messages.value.sort((a, b) => a.id - b.id);
 
-  lastMessageId = Math.max(lastMessageId ?? 0, message.id);
+  if (joined.value) {
+    lastMessageId = Math.max(lastMessageId ?? 0, message.id);
+  }
 }
 
 function handleDisconnect() {
   joinAttempt++;
+
   joined.value = false;
+  joining.value = false;
+  joinTimedOut.value = false;
   sending.value = false;
+
   players.value = [];
   typingUsers.value.clear();
+
+  privateSending.value = false;
+  privateRecipient.value = null;
+  privateContent.value = "";
 }
 
 function handleKicked(data: { roomId: number }) {
@@ -141,6 +192,11 @@ function handleKicked(data: { roomId: number }) {
   players.value = [];
   error.value = "Tu as été exclu de ce salon";
   typingUsers.value.clear();
+  privateSending.value = false;
+  privateRecipient.value = null;
+  privateContent.value = "";
+  joining.value = false;
+  joinTimedOut.value = false;
 }
 
 function sendMessage() {
@@ -233,6 +289,90 @@ function handleTypingEvent(data: {
 }
 
 
+async function loadCurrentUser() {
+  try {
+    currentUser.value = await getMe();
+  } catch {
+    privateError.value = "Impossible de récupérer ton profil";
+  }
+}
+
+function selectPrivateRecipient(player: User) {
+  if (
+    !joined.value ||
+    !currentUser.value ||
+    player.id === currentUser.value.id ||
+    privateSending.value
+  ) {
+    return;
+  }
+
+  privateRecipient.value = player;
+  privateContent.value = "";
+  privateError.value = "";
+}
+
+function handlePrivateMessage(message: PrivateMessage) {
+  if (message.roomId !== roomId.value || blocked) {
+    return;
+  }
+
+  privateMessages.value.push(message);
+}
+
+function sendPrivateMessage() {
+  const text = privateContent.value.trim();
+  const recipient = privateRecipient.value;
+
+  if (
+    !recipient ||
+    !text ||
+    !joined.value ||
+    !socket.connected ||
+    privateSending.value
+  ) {
+    return;
+  }
+
+  privateSending.value = true;
+  privateError.value = "";
+
+  const attempt = joinAttempt;
+
+  socket.timeout(5000).emit("private:send", {
+    roomId: roomId.value,
+    toUserId: recipient.id,
+    content: text,
+  }, (err: Error | null, response?: Ack) => {
+    if (attempt !== joinAttempt) return;
+
+    privateSending.value = false;
+
+    if (err || !response) {
+      privateError.value = "Le serveur ne répond pas";
+      return;
+    }
+
+    if (!response.ok) {
+      privateError.value = response.reason || "Message privé refusé";
+      return;
+    }
+
+    if (privateContent.value.trim() === text) {
+      privateContent.value = "";
+    }
+  });
+}
+
+function resetPrivateChat() {
+  privateMessages.value = [];
+  privateRecipient.value = null;
+  privateContent.value = "";
+  privateError.value = "";
+  privateSending.value = false;
+}
+
+
 onMounted(() => {
   socket.on("connect", joinRoom);
   socket.on("disconnect", handleDisconnect);
@@ -240,6 +380,9 @@ onMounted(() => {
   socket.on("chat:message", handleMessage);
   socket.on("room:kicked", handleKicked);
   socket.on("chat:typing", handleTypingEvent);
+  socket.on("private:message", handlePrivateMessage);
+
+  loadCurrentUser();
 
   joinRoom();
 });
@@ -254,6 +397,7 @@ watch(roomId, (_newId, oldId) => {
   sending.value = false;
   lastMessageId = undefined;
   blocked = false;
+  resetPrivateChat();
 
   joinRoom();
 });
@@ -265,6 +409,7 @@ onBeforeUnmount(() => {
   socket.off("chat:message", handleMessage);
   socket.off("room:kicked", handleKicked);
   socket.off("chat:typing", handleTypingEvent);
+  socket.off("private:message", handlePrivateMessage);
 
   leaveRoom(roomId.value);
 });
@@ -292,9 +437,34 @@ onBeforeUnmount(() => {
           :class="{ connected: socketConnected && joined }"
         ></span>
 
-        {{ joined ? "Connecté au salon" : "Non connecté au salon" }}
+        {{ connectionLabel }}
       </span>
     </section>
+
+    <div
+  v-if="!socketConnected"
+  class="reconnection-banner"
+  role="status"
+>
+  ⚠️ Connexion interrompue. Tentative de reconnexion automatique...
+</div>
+
+<div
+  v-else-if="joining"
+  class="reconnection-banner"
+  role="status"
+>
+  Récupération du salon et des messages...
+</div>
+
+<button
+  v-if="socketConnected && joinTimedOut"
+  class="button"
+  type="button"
+  @click="joinRoom"
+>
+  Réessayer
+</button>
 
     <p v-if="error" class="error" role="alert">
       ❌ {{ error }}
@@ -332,6 +502,16 @@ onBeforeUnmount(() => {
               {{ player.role === "ADMIN" ? "Administrateur" : "Joueur" }}
             </small>
           </div>
+          <button
+            v-if="currentUser && player.id !== currentUser.id"
+            class="private-button"
+            type="button"
+            :disabled="!joined || privateSending"
+            :aria-label="`Envoyer un message privé à ${player.username}`"
+            @click="selectPrivateRecipient(player)"
+          >
+            💬
+          </button>
 
           <span class="player-online"></span>
         </div>
@@ -397,6 +577,81 @@ onBeforeUnmount(() => {
           </button>
         </form>
       </section>
+
+<section class="card private-chat-card">
+  <h2>🔒 Messages privés</h2>
+
+  <div class="private-messages">
+    <p v-if="privateMessages.length === 0" class="empty">
+      Aucun message privé pour le moment.
+    </p>
+
+    <article
+      v-for="(message, index) in privateMessages"
+      :key="index"
+      class="private-message"
+    >
+      <div class="message-header">
+        <strong>
+          {{ message.fromUsername }} → {{ message.toUsername }}
+        </strong>
+
+        <time>{{ formatTime(message.createdAt) }}</time>
+      </div>
+
+      <p>{{ message.content }}</p>
+    </article>
+  </div>
+
+  <p v-if="privateError" class="error" role="alert">
+    ❌ {{ privateError }}
+  </p>
+
+  <form
+    v-if="privateRecipient"
+    class="private-form"
+    @submit.prevent="sendPrivateMessage"
+  >
+    <div class="recipient">
+      <span>
+        Destinataire :
+        <strong>{{ privateRecipient.username }}</strong>
+      </span>
+
+      <button
+        type="button"
+        class="close-private"
+        :disabled="privateSending"
+        @click="privateRecipient = null; privateContent = ''"
+      >
+        Annuler
+      </button>
+    </div>
+
+    <div class="chat-form">
+      <input
+        v-model="privateContent"
+        type="text"
+        placeholder="Écrire un message privé..."
+        maxlength="500"
+        :disabled="!joined || privateSending"
+      />
+
+      <button
+        type="submit"
+        class="button"
+        :disabled="!joined || privateSending || !privateContent.trim()"
+      >
+        Envoyer
+      </button>
+    </div>
+  </form>
+
+  <p v-else class="private-hint">
+    Sélectionne un joueur pour lui envoyer un message privé.
+  </p>
+</section>
+
     </div>
   </main>
 </template>
@@ -695,5 +950,96 @@ input:disabled {
   .typing-dots span {
     animation: none;
   }
+}
+
+.private-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: var(--background);
+  color: var(--purple);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.private-button:hover {
+  background: var(--border);
+}
+
+.private-chat-card {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.private-messages {
+  min-height: 120px;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.private-message {
+  padding: 14px;
+  border-left: 4px solid var(--purple);
+  border-radius: 10px;
+  background: var(--background);
+}
+
+.private-message p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.private-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.recipient {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.recipient strong {
+  color: var(--purple);
+}
+
+.close-private {
+  border: none;
+  background: transparent;
+  color: var(--pink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.private-hint {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.reconnection-banner {
+  margin-bottom: 24px;
+  padding: 16px;
+  border: 2px solid var(--yellow);
+  border-radius: var(--radius);
+  background: #fff8df;
+  color: var(--ink);
+  text-align: center;
+  font-weight: 700;
 }
 </style>
