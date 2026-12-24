@@ -31,8 +31,26 @@ const privateRecipient = ref<User | null>(null);
 const privateContent = ref("");
 const privateSending = ref(false);
 const privateError = ref("");
+const joining = ref(false);
+const joinTimedOut = ref(false);
 
 const typingUsers = ref(new Map<number, string>());
+
+const connectionLabel = computed(() => {
+  if (!socketConnected.value) {
+    return "Connexion interrompue";
+  }
+
+  if (joining.value) {
+    return "Connexion au salon en cours...";
+  }
+
+  if (joined.value) {
+    return "Connecté au salon";
+  }
+
+  return "Non connecté au salon";
+});
 
 const typingLabel = computed(() => {
   const names = Array.from(typingUsers.value.values());
@@ -52,17 +70,21 @@ let lastMessageId: number | undefined;
 let blocked = false;
 let joinAttempt = 0;
 
+
 function joinRoom() {
-  if (
-    !socket.connected ||
-    blocked ||
-    !Number.isInteger(roomId.value) ||
-    roomId.value <= 0
-  ) {
+  if (!socket.connected || blocked || joining.value) {
     return;
   }
 
+  if (!Number.isInteger(roomId.value) || roomId.value <= 0) {
+    error.value = "Salon invalide";
+    return;
+  }
+
+  joining.value = true;
   joined.value = false;
+  joinTimedOut.value = false;
+  error.value = "";
 
   const attempt = ++joinAttempt;
 
@@ -72,8 +94,11 @@ function joinRoom() {
   }, (err: Error | null, response?: Ack) => {
     if (attempt !== joinAttempt) return;
 
+    joining.value = false;
+
     if (err || !response) {
-      error.value = "Le serveur ne répond pas";
+      joinTimedOut.value = true;
+      error.value = "Impossible de rejoindre le salon. Réessaie.";
       return;
     }
 
@@ -82,14 +107,16 @@ function joinRoom() {
       return;
     }
 
+    lastMessageId = messages.value.reduce(
+      (maxId, message) => Math.max(maxId, message.id),
+      lastMessageId ?? 0
+    );
+
     joined.value = true;
     error.value = "";
-
-    if (lastMessageId === undefined) {
-      lastMessageId = 0;
-    }
   });
 }
+
 
 function leaveRoom(id: number) {
   stopTyping(id);
@@ -102,6 +129,9 @@ function leaveRoom(id: number) {
 
   joinAttempt++;
   joined.value = false;
+
+  joining.value = false;
+  joinTimedOut.value = false;
 }
 
 function handlePlayers(data: {
@@ -131,15 +161,22 @@ function handleMessage(message: Message) {
   messages.value.push(message);
   messages.value.sort((a, b) => a.id - b.id);
 
-  lastMessageId = Math.max(lastMessageId ?? 0, message.id);
+  if (joined.value) {
+    lastMessageId = Math.max(lastMessageId ?? 0, message.id);
+  }
 }
 
 function handleDisconnect() {
   joinAttempt++;
+
   joined.value = false;
+  joining.value = false;
+  joinTimedOut.value = false;
   sending.value = false;
+
   players.value = [];
   typingUsers.value.clear();
+
   privateSending.value = false;
   privateRecipient.value = null;
   privateContent.value = "";
@@ -158,6 +195,8 @@ function handleKicked(data: { roomId: number }) {
   privateSending.value = false;
   privateRecipient.value = null;
   privateContent.value = "";
+  joining.value = false;
+  joinTimedOut.value = false;
 }
 
 function sendMessage() {
@@ -398,9 +437,34 @@ onBeforeUnmount(() => {
           :class="{ connected: socketConnected && joined }"
         ></span>
 
-        {{ joined ? "Connecté au salon" : "Non connecté au salon" }}
+        {{ connectionLabel }}
       </span>
     </section>
+
+    <div
+  v-if="!socketConnected"
+  class="reconnection-banner"
+  role="status"
+>
+  ⚠️ Connexion interrompue. Tentative de reconnexion automatique...
+</div>
+
+<div
+  v-else-if="joining"
+  class="reconnection-banner"
+  role="status"
+>
+  Récupération du salon et des messages...
+</div>
+
+<button
+  v-if="socketConnected && joinTimedOut"
+  class="button"
+  type="button"
+  @click="joinRoom"
+>
+  Réessayer
+</button>
 
     <p v-if="error" class="error" role="alert">
       ❌ {{ error }}
@@ -966,5 +1030,16 @@ input:disabled {
   text-align: center;
   color: var(--muted);
   font-size: 14px;
+}
+
+.reconnection-banner {
+  margin-bottom: 24px;
+  padding: 16px;
+  border: 2px solid var(--yellow);
+  border-radius: var(--radius);
+  background: #fff8df;
+  color: var(--ink);
+  text-align: center;
+  font-weight: 700;
 }
 </style>
