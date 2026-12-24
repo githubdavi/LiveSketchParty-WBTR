@@ -1,4 +1,3 @@
-
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { socket, socketConnected } from "../services/socket";
@@ -21,6 +20,22 @@ const content = ref("");
 const error = ref("");
 const joined = ref(false);
 const sending = ref(false);
+
+const typingUsers = ref(new Map<number, string>());
+
+const typingLabel = computed(() => {
+  const names = Array.from(typingUsers.value.values());
+
+  if (names.length === 0) {
+    return "";
+  }
+
+  if (names.length === 1) {
+    return `${names[0]} est en train d'écrire...`;
+  }
+
+  return `${names.join(", ")} sont en train d'écrire...`;
+});
 
 let lastMessageId: number | undefined;
 let blocked = false;
@@ -66,9 +81,13 @@ function joinRoom() {
 }
 
 function leaveRoom(id: number) {
+  stopTyping(id);
+
   if (socket.connected) {
     socket.emit("room:leave", { roomId: id });
   }
+
+  typingUsers.value.clear();
 
   joinAttempt++;
   joined.value = false;
@@ -80,6 +99,12 @@ function handlePlayers(data: {
 }) {
   if (data.roomId === roomId.value && !blocked) {
     players.value = data.players;
+
+    for (const userId of typingUsers.value.keys()) {
+      if (!data.players.some(player => player.id === userId)) {
+        typingUsers.value.delete(userId);
+      }
+    }
   }
 }
 
@@ -103,6 +128,7 @@ function handleDisconnect() {
   joined.value = false;
   sending.value = false;
   players.value = [];
+  typingUsers.value.clear();
 }
 
 function handleKicked(data: { roomId: number }) {
@@ -114,6 +140,7 @@ function handleKicked(data: { roomId: number }) {
   sending.value = false;
   players.value = [];
   error.value = "Tu as été exclu de ce salon";
+  typingUsers.value.clear();
 }
 
 function sendMessage() {
@@ -165,12 +192,54 @@ function formatTime(date: string) {
   });
 }
 
+
+function handleTyping(event: Event) {
+  if (!socket.connected || !joined.value) {
+    return;
+  }
+
+  const input = event.target as HTMLInputElement;
+
+  socket.emit("chat:typing", {
+    roomId: roomId.value,
+    isTyping: input.value.trim().length > 0,
+  });
+}
+
+function stopTyping(id = roomId.value) {
+  if (socket.connected && joined.value) {
+    socket.emit("chat:typing", {
+      roomId: id,
+      isTyping: false,
+    });
+  }
+}
+
+function handleTypingEvent(data: {
+  roomId: number;
+  userId: number;
+  username: string;
+  isTyping: boolean;
+}) {
+  if (data.roomId !== roomId.value || blocked) {
+    return;
+  }
+
+  if (data.isTyping) {
+    typingUsers.value.set(data.userId, data.username);
+  } else {
+    typingUsers.value.delete(data.userId);
+  }
+}
+
+
 onMounted(() => {
   socket.on("connect", joinRoom);
   socket.on("disconnect", handleDisconnect);
   socket.on("room:players", handlePlayers);
   socket.on("chat:message", handleMessage);
   socket.on("room:kicked", handleKicked);
+  socket.on("chat:typing", handleTypingEvent);
 
   joinRoom();
 });
@@ -195,6 +264,7 @@ onBeforeUnmount(() => {
   socket.off("room:players", handlePlayers);
   socket.off("chat:message", handleMessage);
   socket.off("room:kicked", handleKicked);
+  socket.off("chat:typing", handleTypingEvent);
 
   leaveRoom(roomId.value);
 });
@@ -293,6 +363,20 @@ onBeforeUnmount(() => {
           </article>
         </div>
 
+        <div
+        v-if="typingLabel"
+        class="typing-indicator"
+        aria-live="polite"
+      >
+        <div class="typing-dots">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+
+        <span>{{ typingLabel }}</span>
+      </div>
+
         <form class="chat-form" @submit.prevent="sendMessage">
           <input
             v-model="content"
@@ -300,6 +384,8 @@ onBeforeUnmount(() => {
             placeholder="Écrire un message..."
             maxlength="500"
             :disabled="!joined"
+            @input="handleTyping"
+            @blur="stopTyping()"
           />
 
           <button
@@ -559,6 +645,55 @@ input:disabled {
 
   .canvas-placeholder {
     min-height: 240px;
+  }
+}
+
+.typing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  font-style: italic;
+}
+
+.typing-dots {
+  display: flex;
+  gap: 4px;
+}
+
+.typing-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--purple);
+  animation: typing-bounce 1.2s infinite ease-in-out;
+}
+
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing-bounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots span {
+    animation: none;
   }
 }
 </style>
