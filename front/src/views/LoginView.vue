@@ -2,6 +2,7 @@
 import { ref, computed } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { login, ApiError } from "../services/api";
+import { disconnectSocket } from "../services/socket";
 
 const router = useRouter();
 const route = useRoute();
@@ -30,6 +31,10 @@ async function handleLogin() {
       username: username.value.trim(),
       password: password.value,
     });
+
+    disconnectSocket();
+
+    await router.push({ name: "rooms" });
 
     await router.push({ name: "rooms" });
   } catch (err) {
@@ -101,131 +106,4 @@ async function handleLogin() {
     </section>
   </main>
 </template>
-
-<style scoped>
-.auth {
-  min-height: 100vh;
-  max-width: 452px;
-  margin: 0 auto;
-  padding: 40px 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 32px;
-}
-
-.hero {
-  text-align: center;
-}
-
-.hero h1 {
-  font-size: 48px;
-  line-height: 1.1;
-}
-
-.live {
-  color: var(--purple);
-}
-
-.sketch {
-  color: var(--pink);
-}
-
-.party {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 0 14px;
-  border-radius: 12px;
-  color: var(--ink);
-  background: var(--yellow);
-  transform: rotate(-4deg);
-}
-
-.tagline {
-  margin: 12px 0 0;
-  font-size: 20px;
-  color: var(--muted);
-}
-
-.auth-card {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  padding: 28px;
-}
-
-.intro {
-  text-align: center;
-}
-
-.hint {
-  margin: 4px 0 0;
-  color: var(--muted);
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-label {
-  font-weight: 700;
-}
-
-input {
-  width: 100%;
-  padding: 12px 16px;
-  border: 3px solid var(--border);
-  border-radius: 999px;
-  font-family: inherit;
-  font-size: 16px;
-  color: var(--ink);
-  background: var(--card);
-  outline: none;
-}
-
-input:focus {
-  border-color: var(--purple);
-}
-
-button:disabled,
-input:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.error {
-  margin: 0;
-  text-align: center;
-  font-weight: 700;
-  color: var(--pink);
-}
-
-.switch {
-  margin: 0;
-  text-align: center;
-  color: var(--muted);
-}
-
-.switch a {
-  font-weight: 700;
-  color: var(--purple);
-}
-
-.switch a:hover {
-  color: var(--purple-dark);
-}
-
-@media (max-width: 480px) {
-  .hero h1 {
-    font-size: 40px;
-  }
-}
-</style>
+<style scoped src="../assets/auth.css"></style>
